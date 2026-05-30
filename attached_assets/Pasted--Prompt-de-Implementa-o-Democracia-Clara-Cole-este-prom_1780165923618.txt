@@ -1,0 +1,345 @@
+# Prompt de Implementação — Democracia Clara
+
+> Cole este prompt inteiro no novo Replit Agent para implementar o projeto do zero.
+
+---
+
+## Contexto
+
+Você vai construir o **Democracia Clara** — uma plataforma web que traduz textos políticos (leis, notícias, discursos, propostas) em linguagem simples e neutra, para que qualquer cidadão entenda o conteúdo e forme sua própria opinião. Slogan: *"Democracia também é compreensão."*
+
+Este projeto é um protótipo para o **Hackathon 42 São Paulo x Replit — Desafio Eleições**.
+
+---
+
+## Stack (não negociável)
+
+- **Backend:** Python 3.11 + FastAPI + `uv` (gerenciador de pacotes)
+- **LLM:** OpenRouter via `httpx` async — chave disponível no secret `OPENROUTER_API_KEY`
+- **Banco:** SQLite (arquivo `session/democracia.db`, criado automaticamente no startup)
+- **Frontend:** HTML inline no `routes.py` + Tailwind CDN (sem framework JS, sem build pipeline)
+- **Extração de URLs:** `firecrawl` CLI (`firecrawl scrape <url> --format markdown --json`)
+- **TTS:** Web Speech API nativa do browser (zero custo, zero backend)
+- **Servidor:** `uvicorn app.main:app --host 0.0.0.0 --port 5000`
+
+---
+
+## Estrutura de Arquivos
+
+Crie exatamente esta estrutura:
+
+```
+app/
+├── main.py              # FastAPI + lifespan + cria session/ e DB no startup
+├── database.py          # sqlite3: criar tabela, inserir, buscar traducoes
+├── registry.py          # valida OPENROUTER_API_KEY no startup (lança RuntimeError se faltar)
+├── llm/
+│   └── client.py        # async def chat(prompt: str) -> dict  via httpx + OpenRouter
+├── pipeline/
+│   ├── tradutor.py      # async def traduzir(texto: str) -> dict  — prompt + parse JSON
+│   └── link_extractor.py # async def extrair_texto(url: str) -> str  — Firecrawl CLI
+└── web/
+    └── routes.py        # todas as rotas FastAPI + HTML inline (strings Python)
+session/                 # criado no startup via os.makedirs
+requirements.txt
+.replit                  # run = "uv run uvicorn app.main:app --host 0.0.0.0 --port 5000"
+```
+
+**Princípio:** cada arquivo tem uma responsabilidade única. Nenhum arquivo deve passar de ~150 linhas.
+
+---
+
+## Banco de Dados
+
+Uma única tabela, criada no startup se não existir:
+
+```sql
+CREATE TABLE IF NOT EXISTS traducoes (
+    id TEXT PRIMARY KEY,
+    texto_original TEXT NOT NULL,
+    resultado_json TEXT,
+    status TEXT NOT NULL DEFAULT 'processing',
+    criado_em TEXT DEFAULT (datetime('now'))
+);
+```
+
+Funções necessárias em `database.py`:
+- `criar_traducao(id, texto_original, db_path)` — INSERT com status='processing'
+- `atualizar_traducao(id, resultado_json, db_path)` — UPDATE resultado_json + status='completed'
+- `atualizar_status(id, status, db_path)` — UPDATE só o status
+- `obter_traducao(id, db_path)` → dict ou None
+
+---
+
+## Fluxo Principal
+
+```
+POST /traduzir  (body JSON: {"texto": "..."})
+  │
+  ├─ Se texto começa com http:// ou https://
+  │    └─ link_extractor.py → firecrawl scrape → extrai markdown
+  │
+  ├─ criar_traducao(id=uuid4(), texto_original=texto)
+  ├─ background_tasks.add_task(executar_pipeline, id, texto)
+  └─ return {"id": id}  →  frontend redireciona para /resultado/{id}
+
+GET /resultado/{id}
+  ├─ status == 'processing'  →  retorna HTML com spinner + polling JS
+  ├─ status == 'completed'   →  retorna HTML com 7 cards de resultado
+  └─ status == 'failed'      →  retorna HTML de erro com botão "Tentar novamente"
+
+GET /poll/{id}
+  └─ return {"status": "processing"|"completed"|"failed"}
+
+executar_pipeline(id, texto):
+  └─ resultado = await traduzir(texto)
+     ├─ sucesso → atualizar_traducao(id, json.dumps(resultado))
+     └─ falha   → atualizar_status(id, 'failed')
+```
+
+---
+
+## LLM Client (`app/llm/client.py`)
+
+Use `httpx.AsyncClient` com timeout de 120s. Endpoint do OpenRouter:
+
+```
+POST https://openrouter.ai/api/v1/chat/completions
+Headers:
+  Authorization: Bearer {OPENROUTER_API_KEY}
+  Content-Type: application/json
+  HTTP-Referer: https://democraciaclara.replit.app
+  X-Title: Democracia Clara
+
+Body:
+  model: "google/gemini-flash-1.5"   # rápido e barato — ideal para hackathon
+  messages: [{"role": "user", "content": prompt}]
+  response_format: {"type": "json_object"}
+```
+
+Pattern httpx correto (docs oficiais):
+```python
+async with httpx.AsyncClient(timeout=120.0) as client:
+    response = await client.post(url, json=payload, headers=headers)
+    response.raise_for_status()
+    return response.json()
+```
+
+Se o modelo retornar JSON inválido: tente extrair o bloco ```json ... ``` com regex antes de retornar erro.
+
+---
+
+## Prompt de Neutralidade (`app/pipeline/tradutor.py`)
+
+O prompt é o componente mais crítico. Use este formato:
+
+```python
+SYSTEM_PROMPT = """Você é um assistente de educação cívica. Sua função é explicar conteúdos políticos de forma simples, neutra e acessível.
+
+REGRAS ABSOLUTAS:
+- Nunca emita opinião, recomendação ou julgamento de valor
+- Nunca defenda candidato, partido ou ideologia
+- Não diga se algo é bom ou ruim
+- Use linguagem de nível ensino médio
+- Separe fato, contexto e possível impacto
+- Identifique expressões emocionais/tendenciosas sem julgá-las
+- Finalize com perguntas que incentivem reflexão, não conclusões
+
+Retorne APENAS JSON válido neste formato exato:
+{
+  "resumo_simples": "string — 3 a 5 frases em linguagem simples",
+  "objetivo_do_conteudo": "string — o que essa lei/notícia/proposta quer fazer",
+  "impacto_na_pratica": "string — quem é afetado e o que muda no dia a dia",
+  "termos_explicados": [{"termo": "string", "explicacao": "string"}],
+  "alerta_linguagem": [{"expressao": "string", "motivo": "string"}],
+  "perguntas_reflexao": ["string", "string", "string"]
+}"""
+```
+
+---
+
+## Extração de URLs (`app/pipeline/link_extractor.py`)
+
+Use o Firecrawl CLI via `asyncio.create_subprocess_exec`:
+
+```python
+from typing import Optional, Callable
+import asyncio, json
+
+async def extrair_texto(url: str) -> str:
+    if not url.startswith(("http://", "https://")):
+        return ""
+    cmd = ["firecrawl", "scrape", url, "--format", "markdown", "--json"]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, _ = await proc.communicate()
+    if proc.returncode != 0:
+        return ""
+    try:
+        data = json.loads(stdout)
+        return data.get("markdown", "").strip()
+    except (json.JSONDecodeError, KeyError):
+        return ""
+```
+
+**Atenção:** use `Optional[Callable]` (não `callable | None`) para compatibilidade com Python 3.11.
+
+---
+
+## Frontend — 7 Cards de Resultado
+
+A página `/resultado/{id}` quando completa deve exibir estes 7 cards em HTML/Tailwind:
+
+| # | Card | Campo JSON | Visual |
+|---|---|---|---|
+| 1 | Resumo simples | `resumo_simples` | Card azul destaque — maior |
+| 2 | Objetivo do conteúdo | `objetivo_do_conteudo` | Card normal |
+| 3 | Impacto prático | `impacto_na_pratica` | Card normal |
+| 4 | Termos difíceis | `termos_explicados[]` | Lista de pills com termo + explicação |
+| 5 | Alerta de linguagem | `alerta_linguagem[]` | Card amarelo com badge de aviso |
+| 6 | Perguntas para reflexão | `perguntas_reflexao[]` | 3 cards separados com ícone de interrogação |
+| 7 | Ouvir o resumo | — | Botão verde com ícone de alto-falante |
+
+**TTS (card 7) — JavaScript nativo no browser:**
+```javascript
+function ouvirResumo(texto) {
+    const utterance = new SpeechSynthesisUtterance(texto);
+    utterance.lang = 'pt-BR';
+    utterance.rate = 0.9;
+    speechSynthesis.speak(utterance);
+}
+```
+
+**Compartilhamento:** no topo da página de resultado, exibir a URL atual com botão "Copiar link".
+
+**Design:** mobile-first, Tailwind CDN, cores institucionais (azul escuro + branco + verde). Deve funcionar bem em celular de 360px de largura.
+
+---
+
+## Startup (`app/main.py`)
+
+```python
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+import os
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    os.makedirs("session", exist_ok=True)
+    # valida OPENROUTER_API_KEY — lança RuntimeError se ausente
+    from app import registry
+    registry.validate()
+    # cria tabela se não existir
+    from app.database import init_db
+    init_db()
+    yield
+
+app = FastAPI(lifespan=lifespan)
+```
+
+---
+
+## Polling (mesmo padrão do Radar)
+
+O frontend na página de resultado (enquanto status='processing') faz polling a cada 2s:
+
+```javascript
+function poll() {
+    fetch('/poll/' + analiseId)
+        .then(r => r.json())
+        .then(data => {
+            if (data.status === 'completed') window.location.reload();
+            else if (data.status === 'failed') window.location.href = window.location.href;
+        });
+}
+setInterval(poll, 2000);
+```
+
+---
+
+## Tratamento de Erros
+
+- URL sem conteúdo → retornar mensagem clara ao usuário antes de criar a tradução
+- LLM retorna JSON malformado → tentar extrair bloco ```json com regex; após 1 retry marcar `failed`
+- `OPENROUTER_API_KEY` ausente → `registry.validate()` lança `RuntimeError` no startup (servidor não sobe)
+- Nunca falhe silenciosamente: sempre marque status='failed' e mostre mensagem útil
+
+---
+
+## requirements.txt
+
+```
+fastapi
+uvicorn[standard]
+jinja2
+python-multipart
+httpx
+pytest
+pytest-asyncio
+requests
+```
+
+---
+
+## .replit
+
+```toml
+run = "uv run uvicorn app.main:app --host 0.0.0.0 --port 5000"
+
+[deployment]
+run = ["sh", "-c", "uv run uvicorn app.main:app --host 0.0.0.0 --port 5000"]
+```
+
+---
+
+## Secrets necessários
+
+Configure no painel Secrets do Replit **antes** de iniciar:
+
+| Secret | Valor |
+|---|---|
+| `OPENROUTER_API_KEY` | Chave de openrouter.ai/keys |
+
+---
+
+## Dependências adicionais (instalar via shell)
+
+```bash
+npm install -g firecrawl-cli
+firecrawl login   # requer conta em firecrawl.dev
+```
+
+---
+
+## O que "pronto" significa
+
+- [ ] `uv run uvicorn app.main:app --host 0.0.0.0 --port 5000` sobe sem erro
+- [ ] Colar um texto de notícia política → receber os 7 cards em menos de 2 minutos
+- [ ] Colar uma URL de notícia → Firecrawl extrai e analisa automaticamente
+- [ ] Link `/resultado/{uuid}` funciona sem login, pode ser compartilhado
+- [ ] TTS lê o resumo em voz alta em português
+- [ ] Funciona em celular (mobile-first)
+- [ ] Status 'failed' exibe página de erro com botão "Tentar novamente"
+
+---
+
+## Referências de Documentação
+
+- **FastAPI lifespan/startup:** https://fastapi.tiangolo.com/advanced/events/
+- **FastAPI BackgroundTasks:** https://fastapi.tiangolo.com/tutorial/background-tasks/
+- **FastAPI SQLite:** https://fastapi.tiangolo.com/tutorial/sql-databases/
+- **httpx AsyncClient:** https://www.python-httpx.org/async/
+- **OpenRouter API:** https://openrouter.ai/docs/api-reference/chat-completion
+- **Web Speech API (TTS):** https://developer.mozilla.org/en-US/docs/Web/API/SpeechSynthesis
+- **Firecrawl CLI:** https://docs.firecrawl.dev/introduction
+
+---
+
+## Princípio guia
+
+> Simplicity is a prerequisite for reliability.
+
+Não adicione nada que não esteja neste spec. Sem autenticação, sem Redis, sem framework JS, sem modo escuro, sem comparação de propostas — tudo isso é Fase 2. Faça os 7 cards funcionarem perfeitamente primeiro.
