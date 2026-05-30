@@ -75,6 +75,9 @@ onlyBuiltDependencies:
   - unrs-resolver
 
 overrides:
+  # Force patched qs to resolve GHSA-q8mj-m7cp-5q26 (6.15.1 vulnerable, fixed in 6.15.2).
+  # Transitive via express@5 -> body-parser; 6.15.2 satisfies body-parser's range.
+  qs: 6.15.2
   # replit uses linux-x64 only, we can exclude all other platforms
   "esbuild>@esbuild/darwin-arm64": "-"
   "esbuild>@esbuild/darwin-x64": "-"
