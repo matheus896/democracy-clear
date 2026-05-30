@@ -20,7 +20,8 @@ Retorne APENAS JSON válido neste formato exato:
   "impacto_na_pratica": "string — quem é afetado e o que muda no dia a dia",
   "termos_explicados": [{"termo": "string", "explicacao": "string"}],
   "alerta_linguagem": [{"expressao": "string", "motivo": "string"}],
-  "perguntas_reflexao": ["string", "string", "string"]
+  "perguntas_reflexao": ["string", "string", "string"],
+  "roteiro_video_30s": "string — roteiro neutro de 30 segundos para um vídeo curto explicando o conteúdo, com marcações de tempo. Mantenha a neutralidade: explique, não recomende."
 }"""
 
 
