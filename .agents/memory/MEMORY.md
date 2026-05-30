@@ -1,3 +1,4 @@
 - [OpenRouter model slugs](openrouter-model-slugs.md) — a 404 "No endpoints found for <model>" means a bad/unavailable model slug, not a wrong endpoint URL; verify slugs live.
 - [External polling_url + auth = SSRF/cred leak](openrouter-video-polling-ssrf.md) — host-allowlist any API-returned URL before re-requesting it with credentials.
 - [Atomic async-job start](async-job-start-race.md) — start expensive jobs with a conditional UPDATE + rowcount, never check-then-act, to avoid duplicate background jobs.
+- [Deploy standalone server via artifact](deploying-standalone-server-via-artifact.md) — router="application" deploys only artifacts; artifact services run with CWD=artifact dir, so uvicorn needs --app-dir repo-root.

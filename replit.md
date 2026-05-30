@@ -4,7 +4,9 @@ Aplicativo brasileiro de educação cívica (Hackathon Desafio Eleições) que t
 
 ## Run & Operate
 
-- `uvicorn app.main:app --host 0.0.0.0 --port 5000` — roda o app (workflow "Democracia Clara")
+- O app é servido pelo artifact `api-server` em `/` (porta 8080 → porta pública principal). É isso que faz o deploy funcionar.
+  - Dev: `uvicorn app.main:app --app-dir /home/runner/workspace --host 0.0.0.0 --port 8080` (workflow "artifacts/api-server: Democracia Clara")
+  - Prod (build): `uv sync --frozen` · Prod (run): `uv run --frozen uvicorn app.main:app --host 0.0.0.0 --port 8080`
 - `python3 -m pytest tests/ -q` — roda a suíte de testes
 - Required env: `OPENROUTER_API_KEY` — chave da API OpenRouter
 
@@ -47,7 +49,9 @@ Usuário cola um texto político ou link → IA explica em 7 cards: resumo simpl
 
 ## Gotchas
 
-- App standalone Python (não é artifact registrado do monorepo); roda via workflow na porta 5000, não pelo sistema de artifacts.
+- O app Python é servido pelo artifact `api-server` (kind permanece `api` — `verifyAndReplaceArtifactToml` não permite trocar o kind, mas serve `/` normalmente). O dev service roda com CWD no diretório do artifact, por isso o `--app-dir /home/runner/workspace` é obrigatório para o `import app.main` funcionar.
+- `pytest`/`pytest-asyncio` NÃO estão no `pyproject.toml` (instalados fora do lock); `uv sync --frozen` os remove. Isso é correto para produção; em dev, reinstale com `uv pip install pytest pytest-asyncio` se precisar rodar os testes.
+- Deploy autoscale tem filesystem efêmero: `session/democracia.db` (SQLite) não persiste entre redeploys/scale, então links `/resultado/{id}` compartilhados podem expirar. OK para demo de hackathon.
 - `asyncio_mode = auto` está em `pytest.ini` — testes async não precisam de decorator.
 
 ## Pointers
