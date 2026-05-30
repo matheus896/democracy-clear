@@ -129,6 +129,12 @@ body.alto-contraste .alerta-item span { color: #c8a000; }
 .card-resultado.card-video { background: linear-gradient(135deg, var(--verde-claro), var(--azul-claro)); border-color: var(--verde); grid-column: 1 / -1; }
 body.alto-contraste .card-resultado.card-video { background: #001a10; }
 .roteiro-texto { font-size: 15px; line-height: 1.8; color: var(--texto); white-space: pre-wrap; }
+.video-area { margin-top: 16px; }
+.btn-video { background: var(--verde); color: #fff; border: none; border-radius: 12px; padding: 12px 20px; font-family: var(--font-body); font-size: 15px; font-weight: 600; cursor: pointer; transition: filter 0.15s; }
+.btn-video:hover { filter: brightness(1.08); }
+.btn-video:disabled { opacity: 0.6; cursor: default; }
+.video-aviso { margin: 12px 0 0; font-size: 14px; color: var(--texto); }
+#video-player video { width: 100%; max-width: 640px; margin-top: 12px; border-radius: 12px; display: block; }
 .btn-audio { background: var(--verde); color: #fff; border: none; border-radius: 10px; padding: 10px 20px; font-family: var(--font-body); font-size: 14px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: background 0.2s; }
 .btn-audio:hover { background: #155e49; }
 .btn-copiar { background: var(--cinza-bg); color: var(--texto); border: 1.5px solid var(--cinza-borda); border-radius: 10px; padding: 10px 18px; font-family: var(--font-body); font-size: 14px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: all 0.2s; }
@@ -357,9 +363,13 @@ function renderizarResultado(dados) {{
   const perguntas = (dados.perguntas_reflexao || []).map((p, i) => '<div class="pergunta-item"><div class="pergunta-num">' + (i+1) + '</div><p>' + esc(p) + '</p></div>').join('');
   html += '<div class="card-resultado"><div class="card-header"><span class="ic">💬</span><h3>Perguntas para reflexão</h3></div>' + perguntas + '</div>';
   if (dados.roteiro_video_30s) {{
-    html += '<div class="card-resultado card-video"><div class="card-header"><span class="ic">🎬</span><h3>Roteiro de vídeo – 30 segundos</h3></div><p class="roteiro-texto">' + esc(dados.roteiro_video_30s) + '</p></div>';
+    html += '<div class="card-resultado card-video" style="grid-column: 1 / -1;"><div class="card-header"><span class="ic">🎬</span><h3>Roteiro de vídeo – 30 segundos</h3></div><p class="roteiro-texto">' + esc(dados.roteiro_video_30s) + '</p>'
+      + '<div class="video-area"><button id="btn-gerar-video" class="btn-video" type="button">🎥 Gerar vídeo do roteiro</button>'
+      + '<p class="video-aviso" id="video-status"></p><div id="video-player"></div></div></div>';
   }}
   container.innerHTML = html;
+  const bv = document.getElementById('btn-gerar-video');
+  if (bv) bv.addEventListener('click', gerarVideo);
 }}
 
 function mostrar(el) {{ ['loading','erro','resultado'].forEach(id => {{ document.getElementById(id).classList.remove('visivel'); }}); if (el) document.getElementById(el).classList.add('visivel'); }}
@@ -368,6 +378,48 @@ function mostrarErro(msg) {{
   document.getElementById('erro-msg').textContent = msg || 'Algo deu errado. Tente novamente.';
   mostrar('erro');
   document.getElementById('erro').scrollIntoView({{ behavior: 'smooth', block: 'center' }});
+}}
+
+let currentId = null;
+let videoTimer = null;
+function gerarVideo() {{
+  if (!currentId) return;
+  const btn = document.getElementById('btn-gerar-video');
+  const statusEl = document.getElementById('video-status');
+  if (btn) btn.disabled = true;
+  if (statusEl) statusEl.textContent = '⏳ Gerando o vídeo… isso pode levar alguns minutos.';
+  fetch('/gerar-video/' + currentId, {{ method: 'POST' }})
+    .then(r => {{
+      if (!r.ok) throw new Error('falha');
+      acompanharVideo(currentId);
+    }})
+    .catch(() => {{
+      if (statusEl) statusEl.textContent = '❌ Não foi possível iniciar a geração do vídeo.';
+      if (btn) btn.disabled = false;
+    }});
+}}
+
+function acompanharVideo(id) {{
+  if (videoTimer) clearInterval(videoTimer);
+  videoTimer = setInterval(async () => {{
+    try {{
+      const r = await fetch('/video-poll/' + id);
+      const data = await r.json();
+      const statusEl = document.getElementById('video-status');
+      const btn = document.getElementById('btn-gerar-video');
+      if (data.status === 'completed' && data.url) {{
+        clearInterval(videoTimer);
+        if (statusEl) statusEl.textContent = '✅ Vídeo pronto!';
+        const player = document.getElementById('video-player');
+        if (player) player.innerHTML = '<video controls src="' + esc(data.url) + '"></video>';
+        if (btn) {{ btn.disabled = false; btn.textContent = '🔁 Gerar novamente'; }}
+      }} else if (data.status === 'failed') {{
+        clearInterval(videoTimer);
+        if (statusEl) statusEl.textContent = '❌ A geração do vídeo falhou. Tente novamente.';
+        if (btn) btn.disabled = false;
+      }}
+    }} catch (e) {{ /* keep polling */ }}
+  }}, 4000);
 }}
 
 let pollTimer = null;
@@ -386,6 +438,7 @@ function aguardar(id) {{
 
 async function carregarResultado(id) {{
   try {{
+    currentId = id;
     const r = await fetch('/api/resultado/' + id);
     if (!r.ok) {{ mostrarErro('Resultado não encontrado.'); return; }}
     const dados = await r.json();

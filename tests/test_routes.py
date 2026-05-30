@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.pipeline import tradutor
+from app.web import routes
 
 VALIDO = {
     "resumo_simples": "Resumo.",
@@ -60,6 +61,28 @@ def test_texto_muito_curto_falha(monkeypatch):
     with TestClient(app) as client:
         id = client.post("/traduzir", json={"texto": "oi"}).json()["id"]
         assert client.get(f"/poll/{id}").json()["status"] == "failed"
+
+
+def test_fluxo_gerar_video(monkeypatch):
+    monkeypatch.setattr(tradutor, "chat", _fake_chat_valido())
+
+    async def fake_gerar_video(prompt, *a, **k):
+        return "https://video/final.mp4"
+
+    monkeypatch.setattr(routes.video, "gerar_video", fake_gerar_video)
+    with TestClient(app) as client:
+        id = client.post("/traduzir", json={"texto": TEXTO}).json()["id"]
+        assert client.get(f"/poll/{id}").json()["status"] == "completed"
+        resp = client.post(f"/gerar-video/{id}")
+        assert resp.status_code == 200
+        poll = client.get(f"/video-poll/{id}").json()
+        assert poll["status"] == "completed"
+        assert poll["url"] == "https://video/final.mp4"
+
+
+def test_gerar_video_id_inexistente_retorna_404():
+    with TestClient(app) as client:
+        assert client.post("/gerar-video/nao-existe").status_code == 404
 
 
 def test_index_serve_pagina():
