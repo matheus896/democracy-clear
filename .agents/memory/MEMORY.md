@@ -1,0 +1,1 @@
+- [OpenRouter model slugs](openrouter-model-slugs.md) — a 404 "No endpoints found for <model>" means a bad/unavailable model slug, not a wrong endpoint URL; verify slugs live.

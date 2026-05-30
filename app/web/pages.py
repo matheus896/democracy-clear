@@ -376,9 +376,10 @@ function aguardar(id) {{
   pollTimer = setInterval(async () => {{
     try {{
       const r = await fetch('/poll/' + id);
+      if (r.status === 404) {{ clearInterval(pollTimer); mostrarErro('Análise não encontrada. O link pode estar incorreto ou expirado.'); return; }}
       const data = await r.json();
       if (data.status === 'completed') {{ clearInterval(pollTimer); carregarResultado(id); }}
-      else if (data.status === 'failed') {{ clearInterval(pollTimer); mostrarErro('A IA não conseguiu gerar uma análise válida. Tente reformular ou enviar outro texto.'); }}
+      else if (data.status === 'failed' || data.status === 'not_found') {{ clearInterval(pollTimer); mostrarErro('A IA não conseguiu gerar uma análise válida. Tente reformular ou enviar outro texto.'); }}
     }} catch (e) {{ /* keep polling */ }}
   }}, 2000);
 }}
