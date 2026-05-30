@@ -114,35 +114,17 @@ Inclui acessibilidade (fonte ajustável, alto contraste, leitura em áudio via T
 
 ---
 
-## 7. Feature: geração de vídeo a partir do roteiro (IMPLEMENTADO)
+## 7. Próximo update planejado (a confirmar antes de implementar)
 
-No card **"Roteiro de vídeo – 30 segundos"** há agora um botão **"Gerar vídeo
-do roteiro"** que cria um vídeo usando o modelo **`kwaivgi/kling-v3.0-pro`** via
-OpenRouter (dedicado a vídeo; **não** substitui o modelo de tradução
-`deepseek/deepseek-v4-flash`).
+Adicionar, no card **"Roteiro de vídeo – 30 segundos"**, a opção de **gerar o
+vídeo** a partir do roteiro, usando o modelo **`kwaivgi/kling-v3.0-pro`** via
+OpenRouter.
 
-**API da OpenRouter (diferente do chat completions, confirmada via find-docs):**
-`POST /api/v1/videos` (`{model, prompt}`) → `{id, polling_url, status}`; faz
-polling no `polling_url` até `status == "completed"` lendo `unsigned_urls[0]`
-(ou `failed` com `error`).
-
-**Implementação:**
-- `app/llm/video.py` — `build_video_payload`, `_submeter`, `_consultar`,
-  `gerar_video` (orquestra submit + polling). O `prompt` é o `roteiro_video_30s`.
-- `app/database.py` — colunas `video_status` / `video_url` (com migração
-  `ALTER TABLE` para bancos existentes) + `iniciar_video` / `atualizar_video`.
-- `app/web/routes.py` — `POST /gerar-video/{id}` (dispara `BackgroundTask`) e
-  `GET /video-poll/{id}` (status + url).
-- `app/web/pages.py` — botão, polling no front e `<video>` player.
-- Testes: `tests/test_video.py` + casos em `tests/test_routes.py`
-  (**28 testes no total, todos verdes**).
-
-**Correções aplicadas após code review (architect):**
-- **SSRF + vazamento de credencial:** o `polling_url` vem de resposta externa e
-  é chamado com o header `Authorization`. Adicionado `_polling_url_segura()` —
-  só prossegue se `https` e host == `openrouter.ai`; caso contrário aborta antes
-  de qualquer GET (evita mandar a chave para host arbitrário).
-- **Corrida ao iniciar vídeo:** `iniciar_video` virou transição **atômica**
-  (`UPDATE ... WHERE id=? AND video_status != 'processing'`, retorna `rowcount>0`).
-  A rota só agenda a BackgroundTask se a transição ocorreu — evita disparar dois
-  jobs caros simultâneos. Permite "Gerar novamente" quando já `completed`.
+- API **diferente** do chat completions: `POST /api/v1/videos`
+  (`{model, prompt}`) → retorna `id` + `polling_url`; depois faz polling no
+  `polling_url` até `status == "completed"`, lendo as URLs em `unsigned_urls`
+  (ou `failed` em caso de erro).
+- Geração de vídeo é assíncrona e lenta → encaixa no padrão de
+  `BackgroundTask` + polling já existente no projeto.
+- O `kwaivgi/kling-v3.0-pro` é dedicado a vídeo e **não** afeta a regra do
+  modelo de tradução (`deepseek/deepseek-v4-flash`).
